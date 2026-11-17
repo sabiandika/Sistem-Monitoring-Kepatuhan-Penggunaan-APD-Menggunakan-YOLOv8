@@ -1,0 +1,75 @@
+
+# ==============================
+# PYTHON
+# ==============================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual Environment
+.venv/
+venv/
+env/
+ENV/
+
+# Python environment
+.python-version
+
+# ==============================
+# JUPYTER
+# ==============================
+.ipynb_checkpoints/
+
+# ==============================
+# DATASETS
+# ==============================
+datasets/raw/*
+datasets/processed/*
+
+# Tetap tampilkan folder kosong di GitHub
+!datasets/raw/.gitkeep
+!datasets/processed/.gitkeep
+
+# ==============================
+# MODEL WEIGHTS
+# ==============================
+*.pt
+*.pth
+*.onnx
+*.engine
+*.torchscript
+
+# ==============================
+# TRAINING OUTPUTS
+# ==============================
+runs/
+wandb/
+mlruns/
+
+# ==============================
+# CACHE
+# ==============================
+.cache/
+*.log
+*.tmp
+
+# ==============================
+# IDE
+# ==============================
+.vscode/
+.idea/
+
+# ==============================
+# OS
+# ==============================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ==============================
+# ENVIRONMENT VARIABLES
+# ==============================
+.env
+.env.*
+!.env.example
