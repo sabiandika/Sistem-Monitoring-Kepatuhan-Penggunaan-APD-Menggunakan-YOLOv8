@@ -1,89 +1,108 @@
 
 from pathlib import Path
 from collections import Counter
+import argparse
 import yaml
 
-# Lokasi dataset
-DATASET_DIR = Path(
-    r"C:\Users\sabia\Documents\.tugas kuliah\individu\project\apd\datasets\raw\construction-ppe"
-)
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
-# Cari konfigurasi YAML
-yaml_files = list(DATASET_DIR.glob("*.yaml"))
+def load_dataset_config(config_file):
+    config_path = Path(config_file).resolve()
+    if not config_path.exists():
+        raise FileNotFoundError(f"YAML tidak ditemukan: {config_path}")
 
-if not yaml_files:
-    yaml_files = list(DATASET_DIR.glob("*.yaml"))
+    with config_path.open("r", encoding="utf-8") as f:
+        config = yaml.safe_load(f)
 
-if not yaml_files:
-    raise FileNotFoundError("File YAML dataset tidak ditemukan!")
+    root = Path(config.get("path", "."))
+    if not root.is_absolute():
+        root = (config_path.parent / root).resolve()
 
-with open(yaml_files[0], "r", encoding="utf-8") as file:
-    config = yaml.safe_load(file)
+    names = config["names"]
+    if isinstance(names, list):
+        names = {i: name for i, name in enumerate(names)}
+    else:
+        names = {int(k): v for k, v in names.items()}
 
-names = config["names"]
+    return config, root, names
 
-if isinstance(names, list):
-    class_names = {
-        i: name for i, name in enumerate(names)
-    }
-else:
-    class_names = {
-        int(k): v for k, v in names.items()
-    }
+def label_dir_from_image_dir(image_dir):
+    parts = list(image_dir.parts)
+    if "images" not in parts:
+        return None
+    idx = len(parts) - 1 - parts[::-1].index("images")
+    parts[idx] = "labels"
+    return Path(*parts)
 
-print("=" * 45)
-print("DATASET INFORMATION")
-print("=" * 45)
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--config", required=True)
+    args = parser.parse_args()
 
-print("Dataset:", DATASET_DIR.name)
-print("Jumlah kelas:", len(class_names))
+    config, root, names = load_dataset_config(args.config)
+    print(f"\nDataset root: {root}")
+    print(f"Config: {Path(args.config).resolve()}")
+    print(f"Classes ({len(names)}): {names}")
 
-for class_id, name in class_names.items():
-    print(f"{class_id}: {name}")
+    total_images, total_label_files = 0, 0
+    counts = Counter()
+    invalid = []
 
-# Periksa gambar dan anotasi
-for split in ["train", "val"]:
+    for split in ("train", "val", "test"):
+        if not config.get(split):
+            continue
 
-    image_dir = DATASET_DIR / "images" / split
-    label_dir = DATASET_DIR / "labels" / split
+        image_dir = Path(config[split])
+        if not image_dir.is_absolute():
+            image_dir = (root / image_dir).resolve()
 
-    images = [
-        p for p in image_dir.glob("*")
-        if p.suffix.lower() in [".jpg", ".jpeg", ".png"]
-    ]
+        print(f"\n--- {split.upper()} ---")
+        print(f"Image directory: {image_dir}")
+        if not image_dir.exists():
+            print("FOLDER GAMBAR TIDAK DITEMUKAN")
+            continue
 
-    labels = list(label_dir.glob("*.txt"))
+        images = [p for p in image_dir.rglob("*") if p.suffix.lower() in IMAGE_EXTENSIONS]
+        total_images += len(images)
+        label_dir = label_dir_from_image_dir(image_dir)
+        print(f"Images: {len(images)}")
 
-    class_counter = Counter()
-    invalid_labels = 0
+        if label_dir is None or not label_dir.exists():
+            print(f"Label directory tidak ditemukan: {label_dir}")
+            continue
 
-    for label_file in labels:
+        labels = list(label_dir.rglob("*.txt"))
+        total_label_files += len(labels)
+        print(f"Label files: {len(labels)}")
 
-        with open(label_file, "r") as file:
-            for line in file:
+        for label_file in labels:
+            with label_file.open("r", encoding="utf-8") as f:
+                for line_no, line in enumerate(f, 1):
+                    values = line.split()
+                    if not values:
+                        continue
+                    try:
+                        if len(values) != 5:
+                            raise ValueError("format bukan 5 kolom")
+                        class_id = int(float(values[0]))
+                        coords = [float(x) for x in values[1:]]
+                        if class_id not in names:
+                            raise ValueError(f"class id {class_id} tidak ada di names")
+                        if not all(0 <= x <= 1 for x in coords):
+                            raise ValueError("koordinat di luar 0..1")
+                        counts[class_id] += 1
+                    except ValueError as e:
+                        invalid.append(f"{label_file}:{line_no}: {e}")
 
-                values = line.strip().split()
+    print("\n--- RINGKASAN ---")
+    print(f"Total images: {total_images}")
+    print(f"Total label files: {total_label_files}")
+    print(f"Total annotated objects: {sum(counts.values())}")
+    print(f"Invalid rows: {len(invalid)}")
+    for class_id, name in names.items():
+        print(f"{class_id:>2} | {name:<16} | {counts[class_id]}")
+    for item in invalid[:20]:
+        print("INVALID:", item)
 
-                if len(values) != 5:
-                    invalid_labels += 1
-                    continue
-
-                try:
-                    class_id = int(values[0])
-                    class_counter[class_id] += 1
-                except ValueError:
-                    invalid_labels += 1
-
-    print("\n" + "=" * 45)
-    print(f"DATA SPLIT: {split.upper()}")
-    print("=" * 45)
-
-    print("Jumlah gambar:", len(images))
-    print("Jumlah file label:", len(labels))
-    print("Label tidak valid:", invalid_labels)
-
-    print("\nDistribusi objek:")
-
-    for class_id, count in sorted(class_counter.items()):
-        name = class_names.get(class_id, "Unknown")
-        print(f"{name}: {count}")
+if __name__ == "__main__":
+    main()

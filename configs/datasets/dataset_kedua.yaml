@@ -1,0 +1,10 @@
+path: ../../datasets/raw/dataset-kedua
+
+train: images/train
+val: images/val
+
+names:
+  0: Helmet
+  1: NoHelmet
+  2: NoVest
+  3: Vest
