@@ -1,4 +1,4 @@
-path: ../../datasets/raw/construction-ppe
+path: D:/PROJECT DL&ML/project/apd/datasets/raw/construction-ppe
 
 train: images/train
 val: images/val
