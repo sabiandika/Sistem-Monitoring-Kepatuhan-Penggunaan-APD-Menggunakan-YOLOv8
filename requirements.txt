@@ -1,0 +1,4 @@
+# Install PyTorch terlebih dahulu sesuai CUDA/GPU yang digunakan.
+# Setelah itu install dependensi project:
+ultralytics>=8.3,<9
+PyYAML>=6.0
