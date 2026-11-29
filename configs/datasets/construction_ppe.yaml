@@ -1,9 +1,6 @@
-# Path relatif terhadap root project.
-# Struktur yang diharapkan:
-# datasets/raw/construction-ppe/
-#   images/train, images/val
-#   labels/train, labels/val
-path: D:\.PROJECT DL&ML\project\apd\datasets\raw\construction-ppe
+# Dataset sumber asli (12 kelas).
+# Dataset ini tidak diubah oleh proses preprocessing.
+path: D:/.PROJECT DL&ML/project/apd/datasets/raw/construction-ppe
 
 train: images/train
 val: images/val
