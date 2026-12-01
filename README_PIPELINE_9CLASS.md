@@ -1,25 +1,78 @@
 # Pipeline YOLOv8 Monitoring APD - 9 Kelas
 
-## Tujuan
-Membuat dataset eksperimen 9 kelas dari dataset sumber 12 kelas tanpa mengubah folder raw.
+## Ruang lingkup eksperimen
 
-## Kelas target
-0 Person, 1 helmet, 2 no_helmet, 3 vest, 4 no_vest, 5 gloves, 6 no_gloves, 7 boots, 8 no_boots.
+Kelas final:
+`Person`, `helmet`, `no_helmet`, `vest`, `no_vest`, `gloves`, `no_gloves`, `boots`, `no_boots`.
 
-Kelas goggles, no_goggle, dan forklift dikeluarkan dari anotasi. Gambar sumber tetap disalin; gambar yang setelah filter tidak memiliki anotasi target akan memiliki file label kosong. Periksa jumlah label kosong sebelum training dan pastikan gambar tersebut memang tidak mengandung objek target yang terlewat anotasinya.
+Kelas `goggles`, `no_goggle`, dan `forklift` dikeluarkan dari eksperimen ini. Dataset sumber 12 kelas tetap disimpan di `datasets/raw/` dan tidak diubah.
+
+**Catatan metodologis:** deteksi `Person` dan deteksi APD sebagai objek terpisah belum membuktikan APD tersebut dipakai oleh orang tertentu. Pengaitan APD ke pekerja membutuhkan tahap lanjutan seperti analisis posisi bounding box dan/atau tracking.
+
+## Struktur folder
+
+Struktur proyek yang sudah ada dipertahankan. Dataset hasil preprocessing dibuat di:
+
+```text
+datasets/processed/construction-ppe-9class/
+├── images/
+│   ├── train/
+│   └── val/
+├── labels/
+│   ├── train/
+│   └── val/
+└── data.yaml
+```
 
 ## Urutan menjalankan
-1. Pastikan dataset asli berada di `datasets/raw/construction-ppe/` dengan pasangan `images/train`, `images/val`, `labels/train`, `labels/val`.
-2. Jalankan EDA: buka `notebooks/01_eda.ipynb`, pilih kernel `.venv`, lalu Run All. Notebook default membaca YAML sumber 12 kelas.
-3. Buat dataset 9 kelas dari root project: `python src/data/prepare_dataset.py --config configs/datasets/construction_ppe.yaml`.
-4. Periksa hasil: `python src/data/inspect_dataset.py --config datasets/processed/construction-ppe-9class/data.yaml`.
-5. Jika jumlah gambar, kelas, label kosong, dan invalid rows masuk akal, jalankan training: `python src/training/train.py`. Default maksimum 70 epoch, patience 15.
-6. Evaluasi: `python src/evaluation/evaluate.py`.
 
-## Catatan penting
-- Jangan menghapus atau mengedit dataset `raw`.
-- Script preprocessing tidak menimpa output yang sudah ada. Jika output sudah ada, pilih folder output baru atau pindahkan folder hasil lama terlebih dahulu.
-- Training 9 kelas disimpan di `runs/detect/construction_ppe_9class_yolov8n_e70/`.
-- Baseline 12 kelas `runs/detect/construction_ppe_yolov8n/` jangan dihapus.
-- Model 12 kelas dan 9 kelas memiliki ruang lingkup berbeda; jangan menyajikan perbandingan metrik keduanya sebagai eksperimen apple-to-apple.
-- `best.pt` adalah checkpoint terbaik menurut validasi selama training, bukan bukti bahwa dataset atau sistem sudah benar.
+Jalankan perintah dari root folder proyek dan pastikan terminal menggunakan `.venv`.
+
+1. Periksa dataset sumber dan jalankan `notebooks/01_eda.ipynb` dengan kernel `.venv`.
+2. Buat dataset 9 kelas:
+
+   ```powershell
+   python src/data/prepare_dataset.py --config configs/datasets/construction_ppe.yaml
+   ```
+
+   Jika folder hasil sudah ada dan berisi `data.yaml`, script akan melewatinya tanpa menghapus atau menyalin ulang data. Ini disengaja agar dataset yang sudah valid tidak terhapus secara tidak sengaja.
+3. Periksa dataset hasil:
+
+   ```powershell
+   python src/data/inspect_dataset.py --config datasets/processed/construction-ppe-9class/data.yaml
+   ```
+
+   Pastikan jumlah gambar dan label cocok, `Missing label files: 0`, `Extra label files: 0`, dan `Invalid rows: 0`. Periksa gambar yang memiliki label kosong. Label kosong dapat benar jika gambar memang tidak memiliki objek dari 9 kelas target, tetapi jangan menganggapnya benar sebelum dicek.
+4. Jalankan training:
+
+   ```powershell
+   python src/training/train.py
+   ```
+
+   Konfigurasi awal eksperimen: YOLOv8n pretrained, maksimum 70 epoch, patience 15, image size 640, batch GPU 16, seed 42, dan early stopping. Training dapat berhenti sebelum 70 epoch jika validasi tidak membaik selama patience yang ditentukan.
+5. Evaluasi model terbaik:
+
+   ```powershell
+   python src/evaluation/evaluate.py
+   ```
+6. Uji prediksi:
+
+   ```powershell
+   python src/detection/predict.py
+   ```
+
+## Lokasi hasil
+
+- Baseline 12 kelas yang sudah ada: `runs/detect/construction_ppe_yolov8n/`
+- Eksperimen 9 kelas: `runs/detect/construction_ppe_9class_yolov8n_e70/`
+- Hasil prediksi: `runs/predict/ppe_detection_9class/`
+
+Training disetel agar tidak menimpa folder eksperimen dengan nama yang sama. Jika eksperimen dijalankan ulang, Ultralytics akan membuat nama run berikutnya (misalnya dengan akhiran angka).
+
+## Catatan evaluasi
+
+- `Precision`, `Recall`, `mAP50`, dan `mAP50-95` perlu dilaporkan bersama, bukan hanya satu angka akurasi.
+- Periksa confusion matrix, kurva PR, dan hasil prediksi visual untuk melihat kelas yang sering tertukar.
+- Maksimum 70 epoch bukan jaminan hasil lebih baik daripada eksperimen 100 epoch sebelumnya.
+- Model 12 kelas dan 9 kelas memiliki ruang lingkup berbeda, sehingga metrik keduanya bukan perbandingan apple-to-apple.
+- Jangan menyimpulkan sistem sudah dapat menilai kepatuhan per pekerja hanya dari deteksi objek APD.

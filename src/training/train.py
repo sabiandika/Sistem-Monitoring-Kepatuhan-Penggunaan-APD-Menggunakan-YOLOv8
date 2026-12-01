@@ -4,27 +4,32 @@ import yaml
 from ultralytics import YOLO
 
 # ============================================================
-# PENGATURAN TRAINING MODEL 9 KELAS
-# Ubah konfigurasi di bagian ini saja.
+# PENGATURAN EKSPERIMEN TRAINING 9 KELAS
 # ============================================================
 DATASET_CONFIG = "datasets/processed/construction-ppe-9class/data.yaml"
 MODEL_NAME = "yolov8n.pt"
+
 EPOCHS = 70
 PATIENCE = 15
 IMAGE_SIZE = 640
 BATCH_GPU = 16
 BATCH_CPU = 4
-WORKERS = 0  # Aman untuk Windows; bisa dinaikkan setelah stabil.
+WORKERS = 0
 SEED = 42
+
+# Nama eksperimen harus berbeda dari baseline 12 kelas.
+EXPERIMENT_NAME = "construction_ppe_9class_yolov8n_e70"
 # ============================================================
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 RUNS_DIR = PROJECT_ROOT / "runs" / "detect"
-EXPERIMENT_NAME = "construction_ppe_9class_yolov8n_e70"
+EXPECTED_CLASSES = [
+    "Person", "helmet", "no_helmet", "vest", "no_vest",
+    "gloves", "no_gloves", "boots", "no_boots",
+]
 
 
-def resolve_dataset_config(config_relative_path: str) -> tuple[dict, Path]:
-    """Baca YAML, resolve root dataset, dan validasi folder train/val."""
+def resolve_dataset_config(config_relative_path):
     config_path = Path(config_relative_path)
     if not config_path.is_absolute():
         config_path = PROJECT_ROOT / config_path
@@ -32,84 +37,83 @@ def resolve_dataset_config(config_relative_path: str) -> tuple[dict, Path]:
 
     if not config_path.is_file():
         raise FileNotFoundError(
-            f"File konfigurasi dataset tidak ditemukan:\n{config_path}\n"
-            "Jalankan src/data/prepare_dataset.py terlebih dahulu."
+            f"Dataset YAML tidak ditemukan:\n{config_path}\n"
+            "Jalankan preprocessing atau periksa lokasi dataset."
         )
 
     with config_path.open("r", encoding="utf-8") as file:
         data = yaml.safe_load(file) or {}
 
-    if "path" not in data or "train" not in data or "val" not in data:
-        raise ValueError("YAML wajib memiliki 'path', 'train', dan 'val'.")
+    for key in ("path", "train", "val", "names"):
+        if key not in data:
+            raise ValueError(f"Konfigurasi dataset tidak memiliki '{key}'.")
 
     dataset_root = Path(data["path"])
     if not dataset_root.is_absolute():
-        # Path relatif pada YAML dihitung dari lokasi file YAML.
         dataset_root = (config_path.parent / dataset_root).resolve()
-
     data["path"] = str(dataset_root)
 
-    required_dirs = [
-        dataset_root / data["train"],
-        dataset_root / data["val"],
-        dataset_root / "labels" / "train",
-        dataset_root / "labels" / "val",
-    ]
-    missing = [folder for folder in required_dirs if not folder.is_dir()]
-    if missing:
-        details = "\n".join(f" - {folder}" for folder in missing)
-        raise FileNotFoundError(
-            "Struktur dataset belum lengkap. Folder berikut tidak ditemukan:\n"
-            f"{details}"
+    names = data["names"]
+    if isinstance(names, dict):
+        names = [names[key] for key in sorted(names, key=lambda value: int(value))]
+    if list(names) != EXPECTED_CLASSES:
+        raise ValueError(
+            "Urutan kelas pada YAML tidak sesuai eksperimen 9 kelas.\n"
+            f"Seharusnya: {EXPECTED_CLASSES}\n"
+            f"Ditemukan  : {list(names)}"
         )
 
-    names = data.get("names")
-    if not names:
-        raise ValueError("Daftar kelas 'names' pada YAML kosong.")
+    for split in ("train", "val"):
+        split_path = Path(data[split])
+        if not split_path.is_absolute():
+            split_path = dataset_root / split_path
+        if not split_path.is_dir():
+            raise FileNotFoundError(f"Folder {split} tidak ditemukan: {split_path}")
 
-    return data, config_path
+    for split in ("train", "val"):
+        label_dir = dataset_root / "labels" / split
+        if not label_dir.is_dir():
+            raise FileNotFoundError(f"Folder label {split} tidak ditemukan: {label_dir}")
+
+    return data
 
 
 def main():
-    print("=" * 60)
-    print("TRAINING SISTEM MONITORING APD - YOLOv8")
-    print("=" * 60)
-    print(f"Root project : {PROJECT_ROOT}")
-    print(f"Konfigurasi  : {DATASET_CONFIG}")
+    print("=" * 65)
+    print("TRAINING SISTEM MONITORING APD - YOLOv8n - 9 KELAS")
+    print("=" * 65)
 
-    data, config_path = resolve_dataset_config(DATASET_CONFIG)
-
+    data = resolve_dataset_config(DATASET_CONFIG)
     use_cuda = torch.cuda.is_available()
     device = 0 if use_cuda else "cpu"
     batch = BATCH_GPU if use_cuda else BATCH_CPU
 
     print(f"Dataset      : {data['path']}")
     print(f"Model        : {MODEL_NAME}")
-    print(f"Epoch        : {EPOCHS}")
+    print(f"Epoch maks.  : {EPOCHS}")
     print(f"Patience     : {PATIENCE}")
     print(f"Image size   : {IMAGE_SIZE}")
     print(f"Device       : {torch.cuda.get_device_name(0) if use_cuda else 'CPU'}")
     print(f"Batch        : {batch}")
-    print("-" * 60)
-
+    print(f"Workers      : {WORKERS}")
+    print(f"Seed         : {SEED}")
     if use_cuda:
-        print(f"CUDA version : {torch.version.cuda}")
+        print(f"CUDA runtime : {torch.version.cuda}")
     else:
-        print("PERINGATAN: CUDA tidak terdeteksi. Training akan memakai CPU.")
+        print("CUDA tidak terdeteksi. Training akan berjalan menggunakan CPU.")
 
-    # Simpan YAML sementara dengan path dataset absolut.
-    # Ultralytics 8.4.x menerima path file YAML, bukan dictionary.
-    resolved_config_path = RUNS_DIR / f"{EXPERIMENT_NAME}_data.yaml"
-    resolved_config_path.parent.mkdir(parents=True, exist_ok=True)
-
-    with resolved_config_path.open("w", encoding="utf-8") as file:
+    RUNS_DIR.mkdir(parents=True, exist_ok=True)
+    resolved_yaml = RUNS_DIR / f"{EXPERIMENT_NAME}_data.yaml"
+    with resolved_yaml.open("w", encoding="utf-8") as file:
         yaml.safe_dump(data, file, sort_keys=False, allow_unicode=True)
 
-    print(f"Dataset YAML : {resolved_config_path}")
+    print(f"YAML training: {resolved_yaml}")
+    print(f"Output       : {RUNS_DIR / EXPERIMENT_NAME}")
+    print("-" * 65)
 
     model = YOLO(MODEL_NAME)
     model.train(
-        data=str(resolved_config_path),
+        data=str(resolved_yaml),   # Ultralytics menerima path YAML.
         epochs=EPOCHS,
         patience=PATIENCE,
         imgsz=IMAGE_SIZE,
@@ -118,7 +122,7 @@ def main():
         workers=WORKERS,
         project=str(RUNS_DIR),
         name=EXPERIMENT_NAME,
-        exist_ok=True,
+        exist_ok=False,            # Hindari menimpa eksperimen sebelumnya.
         plots=True,
         save=True,
         verbose=True,
@@ -126,14 +130,13 @@ def main():
         pretrained=True,
         amp=use_cuda,
         cache=False,
+        close_mosaic=10,
+        cos_lr=True,
     )
 
     print("\nTraining selesai.")
-    print(f"Periksa hasil di: {RUNS_DIR / EXPERIMENT_NAME}")
-    print(
-        "Bobot terbaik: "
-        f"runs/detect/{EXPERIMENT_NAME}/weights/best.pt"
-    )
+    print(f"Folder hasil: {RUNS_DIR / EXPERIMENT_NAME}")
+    print(f"Bobot terbaik: {RUNS_DIR / EXPERIMENT_NAME / 'weights' / 'best.pt'}")
 
 
 if __name__ == "__main__":

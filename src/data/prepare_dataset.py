@@ -2,21 +2,14 @@ from pathlib import Path
 from collections import Counter
 import argparse
 import shutil
+import math
 import yaml
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".webp"}
 
-# Urutan kelas final yang disepakati untuk penelitian APD.
 TARGET_CLASSES = [
-    "Person",
-    "helmet",
-    "no_helmet",
-    "vest",
-    "no_vest",
-    "gloves",
-    "no_gloves",
-    "boots",
-    "no_boots",
+    "Person", "helmet", "no_helmet", "vest", "no_vest",
+    "gloves", "no_gloves", "boots", "no_boots",
 ]
 
 
@@ -27,6 +20,9 @@ def load_config(config_file):
 
     with config_path.open("r", encoding="utf-8") as file:
         config = yaml.safe_load(file) or {}
+
+    if "path" not in config or "names" not in config:
+        raise ValueError("YAML sumber wajib memiliki 'path' dan 'names'.")
 
     dataset_root = Path(config["path"])
     if not dataset_root.is_absolute():
@@ -49,34 +45,47 @@ def get_image_label_dirs(dataset_root, split_value):
 
     parts = list(image_dir.parts)
     if "images" not in parts:
-        raise ValueError(
-            f"Path split harus mengandung folder 'images': {image_dir}"
-        )
+        raise ValueError(f"Path split harus mengandung folder 'images': {image_dir}")
 
     index = len(parts) - 1 - parts[::-1].index("images")
     parts[index] = "labels"
-    label_dir = Path(*parts)
-    return image_dir, label_dir
+    return image_dir, Path(*parts)
+
+
+def validate_label_row(values, label_path, line_number, source_names):
+    if len(values) != 5:
+        raise ValueError(f"Format label bukan 5 kolom: {label_path}:{line_number}")
+
+    try:
+        class_value = float(values[0])
+        coords = [float(value) for value in values[1:]]
+    except ValueError as error:
+        raise ValueError(f"Label bukan angka: {label_path}:{line_number}") from error
+
+    if not math.isfinite(class_value) or class_value != int(class_value):
+        raise ValueError(f"Class ID tidak valid: {label_path}:{line_number}")
+
+    class_id = int(class_value)
+    if class_id not in source_names:
+        raise ValueError(f"Class ID {class_id} tidak ada di YAML: {label_path}:{line_number}")
+
+    if not all(math.isfinite(value) and 0.0 <= value <= 1.0 for value in coords):
+        raise ValueError(f"Koordinat harus finite dan berada di 0..1: {label_path}:{line_number}")
+    if coords[2] <= 0 or coords[3] <= 0:
+        raise ValueError(f"Lebar/tinggi bounding box harus > 0: {label_path}:{line_number}")
+
+    return class_id
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Membuat dataset APD 9 kelas tanpa mengubah dataset raw."
+        description="Membuat dataset eksperimen APD 9 kelas tanpa mengubah dataset raw."
     )
+    parser.add_argument("--config", default="configs/datasets/construction_ppe.yaml")
+    parser.add_argument("--output", default="datasets/processed/construction-ppe-9class")
     parser.add_argument(
-        "--config",
-        default="configs/datasets/construction_ppe.yaml",
-        help="Path YAML dataset sumber 12 kelas.",
-    )
-    parser.add_argument(
-        "--output",
-        default="datasets/processed/construction-ppe-9class",
-        help="Folder output dataset hasil preprocessing.",
-    )
-    parser.add_argument(
-        "--overwrite",
-        action="store_true",
-        help="Hapus dan buat ulang folder output jika sudah ada.",
+        "--overwrite", action="store_true",
+        help="Hapus dan bangun ulang folder output. Gunakan hanya jika memang ingin regenerasi."
     )
     args = parser.parse_args()
 
@@ -90,44 +99,45 @@ def main():
         output_root = project_root / output_root
     output_root = output_root.resolve()
 
-    config_path, config, source_root, source_names = load_config(config_file)
+    _, config, source_root, source_names = load_config(config_file)
 
     missing_classes = [name for name in TARGET_CLASSES if name not in source_names.values()]
     if missing_classes:
-        raise ValueError(
-            "Kelas target tidak ditemukan pada YAML sumber: "
-            + ", ".join(missing_classes)
-        )
+        raise ValueError("Kelas target tidak ditemukan pada YAML sumber: " + ", ".join(missing_classes))
+
+    if not source_root.is_dir():
+        raise FileNotFoundError(f"Folder dataset sumber tidak ditemukan: {source_root}")
 
     old_id_by_name = {name: class_id for class_id, name in source_names.items()}
     new_id_by_name = {name: new_id for new_id, name in enumerate(TARGET_CLASSES)}
-    id_mapping = {
-        old_id_by_name[name]: new_id_by_name[name]
-        for name in TARGET_CLASSES
-    }
+    id_mapping = {old_id_by_name[name]: new_id_by_name[name] for name in TARGET_CLASSES}
 
     if output_root.exists():
         if not args.overwrite:
+            existing_yaml = output_root / "data.yaml"
+            if existing_yaml.is_file():
+                print(f"Dataset hasil preprocessing sudah tersedia: {output_root}")
+                print("Tidak ada file yang diubah. Lanjutkan pemeriksaan dengan:")
+                print("python src/data/inspect_dataset.py --config datasets/processed/construction-ppe-9class/data.yaml")
+                print("Jika memang ingin membangun ulang, tambahkan --overwrite.")
+                return
             raise FileExistsError(
-                f"Folder output sudah ada: {output_root}\n"
-                "Periksa isinya atau jalankan ulang dengan --overwrite."
+                f"Folder output sudah ada tetapi data.yaml tidak ditemukan: {output_root}\n"
+                "Periksa folder tersebut secara manual sebelum menghapus atau mengganti isinya."
             )
         shutil.rmtree(output_root)
 
     print("=" * 65)
     print("PREPROCESSING DATASET APD: 12 KELAS -> 9 KELAS")
-    print("=" * 65)
     print(f"Dataset sumber : {source_root}")
     print(f"Output         : {output_root}")
-    print(f"Kelas target   : {TARGET_CLASSES}")
     print(f"Pemetaan ID    : {id_mapping}")
-    print("-" * 65)
+    print("=" * 65)
 
     total_images = 0
-    total_kept_objects = Counter()
-    total_removed_objects = Counter()
-    empty_after_filter = 0
-    split_summary = {}
+    total_kept = Counter()
+    total_removed = Counter()
+    total_empty = 0
 
     for split in ("train", "val"):
         if split not in config:
@@ -143,96 +153,55 @@ def main():
             path for path in source_images.rglob("*")
             if path.is_file() and path.suffix.lower() in IMAGE_EXTENSIONS
         )
+        if not images:
+            raise ValueError(f"Tidak ada gambar pada split {split}: {source_images}")
 
-        output_images = output_root / "images" / split
-        output_labels = output_root / "labels" / split
-        kept_images = 0
-        kept_objects = 0
-        removed_objects = 0
-        empty_images = 0
-
+        kept_objects = removed_objects = empty_images = 0
         for image_path in images:
             relative_path = image_path.relative_to(source_images)
             label_path = (source_labels / relative_path).with_suffix(".txt")
+            if not label_path.is_file():
+                raise FileNotFoundError(
+                    f"Label sumber tidak ditemukan untuk gambar: {image_path}\n"
+                    f"Seharusnya ada: {label_path}"
+                )
 
-            destination_image = output_images / relative_path
-            destination_label = (output_labels / relative_path).with_suffix(".txt")
+            destination_image = output_root / "images" / split / relative_path
+            destination_label = (output_root / "labels" / split / relative_path).with_suffix(".txt")
             destination_image.parent.mkdir(parents=True, exist_ok=True)
             destination_label.parent.mkdir(parents=True, exist_ok=True)
-
             shutil.copy2(image_path, destination_image)
 
             retained_rows = []
-            if label_path.is_file():
-                lines = label_path.read_text(encoding="utf-8").splitlines()
-                for line_number, line in enumerate(lines, start=1):
-                    values = line.split()
-                    if not values:
-                        continue
-                    if len(values) != 5:
-                        raise ValueError(
-                            f"Format label tidak valid: {label_path}:{line_number}"
-                        )
+            lines = label_path.read_text(encoding="utf-8").splitlines()
+            for line_number, line in enumerate(lines, start=1):
+                values = line.split()
+                if not values:
+                    continue
 
-                    try:
-                        old_class_id = int(float(values[0]))
-                        coords = [float(value) for value in values[1:]]
-                    except ValueError as error:
-                        raise ValueError(
-                            f"Nilai label bukan angka: {label_path}:{line_number}"
-                        ) from error
+                old_class_id = validate_label_row(values, label_path, line_number, source_names)
+                if old_class_id in id_mapping:
+                    new_id = id_mapping[old_class_id]
+                    retained_rows.append(f"{new_id} " + " ".join(values[1:]))
+                    total_kept[new_id] += 1
+                    kept_objects += 1
+                else:
+                    total_removed[old_class_id] += 1
+                    removed_objects += 1
 
-                    if old_class_id not in source_names:
-                        raise ValueError(
-                            f"Class ID {old_class_id} tidak ada di YAML: "
-                            f"{label_path}:{line_number}"
-                        )
-                    if not all(0.0 <= value <= 1.0 for value in coords):
-                        raise ValueError(
-                            f"Koordinat di luar rentang 0..1: "
-                            f"{label_path}:{line_number}"
-                        )
-                    if coords[2] <= 0 or coords[3] <= 0:
-                        raise ValueError(
-                            f"Lebar/tinggi bounding box harus > 0: "
-                            f"{label_path}:{line_number}"
-                        )
-
-                    if old_class_id in id_mapping:
-                        new_class_id = id_mapping[old_class_id]
-                        retained_rows.append(
-                            f"{new_class_id} " + " ".join(values[1:])
-                        )
-                        total_kept_objects[new_class_id] += 1
-                        kept_objects += 1
-                    else:
-                        total_removed_objects[old_class_id] += 1
-                        removed_objects += 1
-
-            # Tetap buat file label kosong untuk gambar tanpa objek target.
             destination_label.write_text(
                 "\n".join(retained_rows) + ("\n" if retained_rows else ""),
                 encoding="utf-8",
             )
-
             if not retained_rows:
-                empty_after_filter += 1
                 empty_images += 1
-
-            kept_images += 1
+                total_empty += 1
             total_images += 1
 
-        split_summary[split] = {
-            "images": kept_images,
-            "retained_objects": kept_objects,
-            "removed_objects": removed_objects,
-            "empty_labels_after_filter": empty_images,
-        }
         print(
-            f"{split.upper():5} | images={kept_images:4} | "
+            f"{split.upper():5} | images={len(images):4} | "
             f"objek dipertahankan={kept_objects:5} | "
-            f"objek dibuang={removed_objects:5} | "
-            f"label kosong={empty_images:4}"
+            f"objek dibuang={removed_objects:5} | label kosong={empty_images:4}"
         )
 
     output_yaml = {
@@ -241,21 +210,18 @@ def main():
         "val": "images/val",
         "names": TARGET_CLASSES,
     }
-    yaml_output_path = output_root / "data.yaml"
-    with yaml_output_path.open("w", encoding="utf-8") as file:
+    with (output_root / "data.yaml").open("w", encoding="utf-8") as file:
         yaml.safe_dump(output_yaml, file, sort_keys=False, allow_unicode=True)
 
     print("-" * 65)
     print(f"Total gambar              : {total_images}")
-    print(f"Total objek dipertahankan : {sum(total_kept_objects.values())}")
-    print(f"Total objek dibuang       : {sum(total_removed_objects.values())}")
-    print(f"Gambar tanpa label target : {empty_after_filter}")
-    print(f"YAML dataset baru         : {yaml_output_path}")
-    print("\nJumlah objek per kelas baru:")
+    print(f"Total objek dipertahankan : {sum(total_kept.values())}")
+    print(f"Total objek dibuang       : {sum(total_removed.values())}")
+    print(f"Gambar tanpa label target : {total_empty}")
+    print("\nJumlah objek per kelas:")
     for class_id, class_name in enumerate(TARGET_CLASSES):
-        print(f"{class_id:2} | {class_name:<12} | {total_kept_objects[class_id]}")
-
-    print("\nPreprocessing selesai. Dataset raw tidak diubah.")
+        print(f"{class_id:2} | {class_name:<12} | {total_kept[class_id]}")
+    print("\nSelesai. Dataset raw tidak diubah.")
 
 
 if __name__ == "__main__":
