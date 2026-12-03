@@ -1,6 +1,6 @@
 # Dataset sumber asli (12 kelas).
 # Dataset ini tidak diubah oleh proses preprocessing.
-path: D:/.PROJECT DL&ML/project/apd/datasets/raw/construction-ppe
+path: ../../datasets/raw/construction-ppe
 
 train: images/train
 val: images/val
